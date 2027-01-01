@@ -1,0 +1,151 @@
+import React, { useEffect, useRef, useState } from "react";
+import { Bot, ChevronDown, ChevronUp, FileText, Send, Sparkles, User } from "lucide-react";
+import StatusBanner from "./StatusBanner.jsx";
+
+const STARTER_PROMPTS = [
+  "Summarize the key concepts from my study notes",
+  "Explain how gradient descent works in the uploaded notes",
+  "Compare consistency models from the distributed systems PDF",
+];
+
+function CitationChip({ citation }) {
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <div className="citation-card">
+      <button className="citation-toggle" onClick={() => setExpanded((v) => !v)}>
+        <FileText size={13} />
+        <span className="citation-file">{citation.filename}</span>
+        <span className="citation-page">p. {citation.page}</span>
+        <span className="citation-score">{Math.round((citation.score || 0) * 100)}%</span>
+        {expanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+      </button>
+      {expanded && <p className="citation-snippet">{citation.snippet}</p>}
+    </div>
+  );
+}
+
+export default function ChatWindow({
+  health,
+  title,
+  messages,
+  loading,
+  selectedDocCount,
+  onSendMessage,
+}) {
+  const [input, setInput] = useState("");
+  const endRef = useRef(null);
+
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages, loading]);
+
+  const submit = (text) => {
+    const trimmed = (text ?? input).trim();
+    if (!trimmed || loading) return;
+    onSendMessage(trimmed);
+    setInput("");
+  };
+
+  return (
+    <main className="chat-main">
+      <header className="chat-header">
+        <div>
+          <h2>{title || "New Study Session"}</h2>
+          <p className="header-sub">
+            {selectedDocCount > 0
+              ? `Searching ${selectedDocCount} selected PDF${selectedDocCount > 1 ? "s" : ""}`
+              : "Searching all uploaded PDFs via LangGraph + OpenSearch"}
+          </p>
+        </div>
+        <StatusBanner health={health} />
+      </header>
+
+      <div className="messages-area">
+        {messages.length === 0 ? (
+          <div className="empty-state">
+            <div className="empty-icon">
+              <Sparkles size={26} />
+            </div>
+            <h3>Ask questions about your PDFs</h3>
+            <p>
+              Upload study notes or technical documents in the sidebar. Every answer retrieves
+              relevant text chunks and cites the exact PDF page.
+            </p>
+            <div className="starter-grid">
+              {STARTER_PROMPTS.map((prompt) => (
+                <button
+                  key={prompt}
+                  className="starter-card"
+                  onClick={() => submit(prompt)}
+                >
+                  {prompt}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <div className="message-list">
+            {messages.map((msg) => (
+              <div key={msg.id} className={`message-row ${msg.role}`}>
+                <div className="avatar">
+                  {msg.role === "user" ? <User size={16} /> : <Bot size={16} />}
+                </div>
+                <div className="bubble">
+                  <div className="bubble-text">{msg.content}</div>
+                  {msg.citations && msg.citations.length > 0 && (
+                    <div className="citations-wrap">
+                      <span className="citations-label">Sources</span>
+                      <div className="citations-list">
+                        {msg.citations.map((cit, i) => (
+                          <CitationChip key={`${cit.doc_id}-${cit.chunk_index}-${i}`} citation={cit} />
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            ))}
+            {loading && (
+              <div className="message-row assistant">
+                <div className="avatar">
+                  <Bot size={16} />
+                </div>
+                <div className="bubble typing">
+                  <span />
+                  <span />
+                  <span />
+                </div>
+              </div>
+            )}
+            <div ref={endRef} />
+          </div>
+        )}
+      </div>
+
+      <footer className="composer-bar">
+        <div className="composer-box">
+          <textarea
+            rows={1}
+            placeholder="Ask a question about your uploaded PDFs... (Enter to send, Shift+Enter for newline)"
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                submit();
+              }
+            }}
+          />
+          <button
+            className="send-btn"
+            disabled={!input.trim() || loading}
+            onClick={() => submit()}
+            title="Send message"
+          >
+            <Send size={16} />
+          </button>
+        </div>
+      </footer>
+    </main>
+  );
+}
