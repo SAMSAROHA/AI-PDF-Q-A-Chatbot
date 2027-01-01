@@ -20,6 +20,47 @@ const STARTER_PROMPTS = [
   "Compare consistency models from the distributed systems PDF",
 ];
 
+function renderInline(text, keyPrefix) {
+  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+      return <strong key={`${keyPrefix}-${idx}`}>{part.slice(2, -2)}</strong>;
+    }
+    if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
+      return <code key={`${keyPrefix}-${idx}`}>{part.slice(1, -1)}</code>;
+    }
+    return <React.Fragment key={`${keyPrefix}-${idx}`}>{part}</React.Fragment>;
+  });
+}
+
+function renderFormattedContent(text) {
+  if (!text) return null;
+  const lines = text.split("\n");
+  const blocks = [];
+  let listItems = [];
+
+  const flushList = (key) => {
+    if (listItems.length > 0) {
+      blocks.push(<ul key={`ul-${key}`}>{listItems}</ul>);
+      listItems = [];
+    }
+  };
+
+  lines.forEach((line, i) => {
+    const trimmed = line.trim();
+    if (trimmed.startsWith("- ")) {
+      listItems.push(<li key={`li-${i}`}>{renderInline(trimmed.slice(2), `li-${i}`)}</li>);
+    } else if (!trimmed) {
+      flushList(i);
+    } else {
+      flushList(i);
+      blocks.push(<p key={`p-${i}`}>{renderInline(line, `p-${i}`)}</p>);
+    }
+  });
+  flushList("end");
+  return blocks;
+}
+
 function CitationChip({ citation }) {
   const [expanded, setExpanded] = useState(false);
   return (
@@ -126,7 +167,9 @@ export default function ChatWindow({
                 </div>
                 <div className="bubble">
                   <div className="bubble-text">
-                    {msg.content || (msg.streaming ? "" : "...")}
+                    {msg.role === "assistant"
+                      ? renderFormattedContent(msg.content) || (msg.streaming ? null : "...")
+                      : msg.content}
                     {msg.streaming && <span className="stream-cursor" />}
                   </div>
 

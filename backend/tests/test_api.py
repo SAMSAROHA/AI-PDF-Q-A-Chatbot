@@ -7,6 +7,7 @@ os.environ["DEMO_MODE"] = "true"
 os.environ["DATABASE_URL"] = f"sqlite:///{_tmp_db}"
 
 from fastapi.testclient import TestClient  # noqa: E402
+
 from app.main import app  # noqa: E402
 
 
@@ -127,3 +128,14 @@ def test_document_chunks_rename_export_chat_and_stream():
         # Cleanup
         assert client.delete(f"/api/documents/{doc_id}").status_code == 204
         assert client.delete(f"/api/conversations/{conv_id}").status_code == 204
+
+
+def test_blank_pdf_returns_422():
+    with TestClient(app) as client:
+        blank_pdf = _make_minimal_pdf("")
+        resp = client.post(
+            "/api/documents/upload",
+            files={"file": ("scanned_blank.pdf", blank_pdf, "application/pdf")},
+        )
+    assert resp.status_code == 422
+    assert "No extractable text" in resp.json()["detail"]

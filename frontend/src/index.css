@@ -609,6 +609,28 @@ button {
   white-space: pre-wrap;
 }
 
+.bubble-text p + p,
+.bubble-text p + ul,
+.bubble-text ul + p {
+  margin-top: 8px;
+}
+
+.bubble-text ul {
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.bubble-text code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12.5px;
+  background: var(--bg);
+  padding: 1px 5px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+}
+
 .stream-cursor {
   display: inline-block;
   width: 7px;

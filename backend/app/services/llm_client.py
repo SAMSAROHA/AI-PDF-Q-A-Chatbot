@@ -63,15 +63,21 @@ class LLMClient:
             return [_local_embed(t) for t in texts]
 
         from google.genai import types
-        response = self._client.models.embed_content(
-            model=self.settings.gemini_embedding_model,
-            contents=texts,
-            config=types.EmbedContentConfig(
-                task_type=task_type,
-                output_dimensionality=self.settings.embedding_dimensions,
-            ),
-        )
-        return [_normalize(list(emb.values)) for emb in response.embeddings]
+
+        batch_size = 64
+        all_embeddings: list[list[float]] = []
+        for i in range(0, len(texts), batch_size):
+            batch = texts[i : i + batch_size]
+            response = self._client.models.embed_content(
+                model=self.settings.gemini_embedding_model,
+                contents=batch,
+                config=types.EmbedContentConfig(
+                    task_type=task_type,
+                    output_dimensionality=self.settings.embedding_dimensions,
+                ),
+            )
+            all_embeddings.extend(_normalize(list(emb.values)) for emb in response.embeddings)
+        return all_embeddings
 
     def embed_query(self, query: str) -> list[float]:
         return self.embed_texts([query], task_type="RETRIEVAL_QUERY")[0]

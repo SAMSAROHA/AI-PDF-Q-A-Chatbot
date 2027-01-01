@@ -374,6 +374,20 @@ export async function streamChatMessage(
   const decoder = new TextDecoder();
   let buffer = "";
 
+  const processBlock = (block) => {
+    let event = "message";
+    let dataStr = "";
+    for (const line of block.split("\n")) {
+      if (line.startsWith("event:")) event = line.slice(6).trim();
+      else if (line.startsWith("data:")) dataStr += line.slice(5).trim();
+    }
+    if (!dataStr) return;
+    const payload = JSON.parse(dataStr);
+    if (event === "meta") onMeta?.(payload);
+    else if (event === "token") onToken?.(payload.token);
+    else if (event === "done") onDone?.(payload);
+  };
+
   while (true) {
     const { value, done } = await reader.read();
     if (done) break;
@@ -381,19 +395,12 @@ export async function streamChatMessage(
 
     const blocks = buffer.split("\n\n");
     buffer = blocks.pop() || "";
-
     for (const block of blocks) {
-      let event = "message";
-      let dataStr = "";
-      for (const line of block.split("\n")) {
-        if (line.startsWith("event:")) event = line.slice(6).trim();
-        else if (line.startsWith("data:")) dataStr += line.slice(5).trim();
-      }
-      if (!dataStr) continue;
-      const payload = JSON.parse(dataStr);
-      if (event === "meta") onMeta?.(payload);
-      else if (event === "token") onToken?.(payload.token);
-      else if (event === "done") onDone?.(payload);
+      processBlock(block);
     }
+  }
+
+  if (buffer.trim()) {
+    processBlock(buffer);
   }
 }

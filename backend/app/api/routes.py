@@ -132,6 +132,12 @@ async def upload_document(file: UploadFile = File(...), db: Session = Depends(ge
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
+    if not chunks:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="No extractable text found in PDF. Scanned/image-only PDFs require OCR.",
+        )
+
     doc = Document(
         filename=filename,
         page_count=page_count,
@@ -141,28 +147,32 @@ async def upload_document(file: UploadFile = File(...), db: Session = Depends(ge
     db.add(doc)
     db.flush()
 
-    if chunks:
-        db.add_all(
-            [
-                DocumentChunk(
-                    document_id=doc.id,
-                    page=c["page"],
-                    chunk_index=c["chunk_index"],
-                    text=c["text"],
-                )
-                for c in chunks
-            ]
-        )
+    db.add_all(
+        [
+            DocumentChunk(
+                document_id=doc.id,
+                page=c["page"],
+                chunk_index=c["chunk_index"],
+                text=c["text"],
+            )
+            for c in chunks
+        ]
+    )
 
-    db.commit()
-    db.refresh(doc)
-
-    if chunks:
+    try:
         llm = get_llm_client()
         store = get_vector_store()
         embeddings = llm.embed_texts([c["text"] for c in chunks], task_type="RETRIEVAL_DOCUMENT")
         store.index_chunks(doc.id, chunks, embeddings)
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to index PDF chunks: {exc}",
+        ) from exc
 
+    db.refresh(doc)
     return doc
 
 

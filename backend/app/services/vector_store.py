@@ -67,6 +67,7 @@ class InMemoryVectorStore:
 
     def __init__(self, seed_samples: bool = True):
         self._items: list[tuple[ChunkRecord, list[float]]] = []
+        self._is_seeded = seed_samples
         if seed_samples:
             self._seed_demo_chunks()
 
@@ -103,6 +104,7 @@ class InMemoryVectorStore:
     def sync_from_db(self, db_session, llm_client) -> None:
         """Reload persisted DocumentChunk rows into memory on server startup."""
         from sqlalchemy import select
+
         from app.db.models import Document, DocumentChunk
 
         rows = db_session.execute(
@@ -129,8 +131,12 @@ class InMemoryVectorStore:
             )
             for (chunk, filename), emb in zip(rows, embeddings)
         ]
+        self._is_seeded = False
 
     def index_chunks(self, doc_id: str, chunks: list[dict], embeddings: list[list[float]]) -> None:
+        if self._is_seeded:
+            self._items.clear()
+            self._is_seeded = False
         for chunk, emb in zip(chunks, embeddings):
             record = ChunkRecord(
                 doc_id=doc_id,
@@ -171,11 +177,16 @@ class InMemoryVectorStore:
         max_rrf = 2.0 / (RRF_K + 1)
         scored: list[ChunkRecord] = []
         for idx, (record, _) in enumerate(candidates):
-            rrf = (1.0 / (RRF_K + bm25_rank[idx])) + (1.0 / (RRF_K + vec_rank[idx]))
-            norm_rrf = rrf / max_rrf
-            # Blend normalized RRF with direct lexical/semantic signal so irrelevant chunks score lower
-            lexical_hit = 1.0 if bm25[idx] > 0 else 0.0
-            final_score = round(min(1.0, 0.55 * norm_rrf * (0.4 + 0.6 * lexical_hit) + 0.45 * cosines[idx]), 4)
+            if bm25[idx] == 0.0 and cosines[idx] == 0.0:
+                final_score = 0.0
+            else:
+                rrf = (1.0 / (RRF_K + bm25_rank[idx])) + (1.0 / (RRF_K + vec_rank[idx]))
+                norm_rrf = rrf / max_rrf
+                lexical_hit = 1.0 if bm25[idx] > 0 else 0.0
+                final_score = round(
+                    min(1.0, 0.55 * norm_rrf * (0.4 + 0.6 * lexical_hit) + 0.45 * cosines[idx]),
+                    4,
+                )
             scored.append(
                 ChunkRecord(
                     doc_id=record.doc_id,
@@ -285,17 +296,21 @@ class OpenSearchVectorStore:
         }
         resp = self.client.search(index=self.index_name, body=body)
         hits = resp.get("hits", {}).get("hits", [])
-        return [
-            ChunkRecord(
-                doc_id=hit["_source"]["doc_id"],
-                filename=hit["_source"]["filename"],
-                page=hit["_source"]["page"],
-                chunk_index=hit["_source"]["chunk_index"],
-                text=hit["_source"]["text"],
-                score=round(float(hit.get("_score", 0.0)), 4),
+        results: list[ChunkRecord] = []
+        for hit in hits:
+            raw_score = float(hit.get("_score") or 0.0)
+            norm_score = round(raw_score / (raw_score + 1.0), 4) if raw_score > 0.0 else 0.0
+            results.append(
+                ChunkRecord(
+                    doc_id=hit["_source"]["doc_id"],
+                    filename=hit["_source"]["filename"],
+                    page=hit["_source"]["page"],
+                    chunk_index=hit["_source"]["chunk_index"],
+                    text=hit["_source"]["text"],
+                    score=norm_score,
+                )
             )
-            for hit in hits
-        ]
+        return results
 
     def delete_document(self, doc_id: str) -> None:
         if not self.client.indices.exists(index=self.index_name):
