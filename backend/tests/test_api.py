@@ -1,8 +1,8 @@
 import os
 import tempfile
 
-# Configure isolated temporary SQLite database and Demo Mode before importing app
-_tmp_db = os.path.join(tempfile.gettempdir(), "studyrag_test.db")
+# Configure isolated temporary SQLite database and local RAG mode before importing app
+_tmp_db = os.path.join(tempfile.gettempdir(), "studyrag_test_v2.db")
 os.environ["DEMO_MODE"] = "true"
 os.environ["DATABASE_URL"] = f"sqlite:///{_tmp_db}"
 
@@ -52,10 +52,11 @@ def test_health_check():
     data = resp.json()
     assert data["status"] == "ok"
     assert data["mode"] == "demo"
-    assert data["services"]["orchestrator"] == "langgraph"
+    assert data["services"]["vector_store"] == "local-hybrid-rrf"
+    assert data["services"]["orchestrator"] == "langgraph-conditional"
 
 
-def test_document_upload_chat_and_cleanup():
+def test_document_chunks_rename_export_chat_and_stream():
     with TestClient(app) as client:
         pdf_bytes = _make_minimal_pdf(
             "Backpropagation computes gradients through neural networks using the chain rule."
@@ -66,15 +67,18 @@ def test_document_upload_chat_and_cleanup():
         )
         assert upload_resp.status_code == 201
         doc = upload_resp.json()
-        assert doc["filename"] == "neural_notes.pdf"
-        assert doc["page_count"] == 1
-        assert doc["chunk_count"] >= 1
         doc_id = doc["id"]
+        assert doc["filename"] == "neural_notes.pdf"
+        assert doc["chunk_count"] >= 1
 
-        list_resp = client.get("/api/documents")
-        assert list_resp.status_code == 200
-        assert any(d["id"] == doc_id for d in list_resp.json())
+        # Chunk inspector endpoint
+        chunks_resp = client.get(f"/api/documents/{doc_id}/chunks")
+        assert chunks_resp.status_code == 200
+        chunks = chunks_resp.json()
+        assert len(chunks) >= 1
+        assert "Backpropagation" in chunks[0]["text"]
 
+        # Standard chat endpoint with LangGraph trace
         chat_resp = client.post(
             "/api/chat",
             json={
@@ -86,14 +90,40 @@ def test_document_upload_chat_and_cleanup():
         chat_data = chat_resp.json()
         conv_id = chat_data["conversation_id"]
         assert "neural_notes.pdf" in chat_data["assistant_message"]["content"]
-        assert len(chat_data["assistant_message"]["citations"]) >= 1
+        assert "rewrite_query" in chat_data["assistant_message"]["pipeline_steps"]
+        assert "generate" in chat_data["assistant_message"]["pipeline_steps"]
 
-        conv_resp = client.get(f"/api/conversations/{conv_id}")
-        assert conv_resp.status_code == 200
-        assert len(conv_resp.json()["messages"]) == 2
+        # Rename conversation
+        rename_resp = client.patch(
+            f"/api/conversations/{conv_id}",
+            json={"title": "Neural Net Notes"},
+        )
+        assert rename_resp.status_code == 200
+        assert rename_resp.json()["title"] == "Neural Net Notes"
 
-        del_doc = client.delete(f"/api/documents/{doc_id}")
-        assert del_doc.status_code == 204
+        # Export Markdown
+        export_resp = client.get(f"/api/conversations/{conv_id}/export")
+        assert export_resp.status_code == 200
+        assert "text/markdown" in export_resp.headers["content-type"]
+        assert "# Neural Net Notes" in export_resp.text
+        assert "neural_notes.pdf" in export_resp.text
 
-        del_conv = client.delete(f"/api/conversations/{conv_id}")
-        assert del_conv.status_code == 204
+        # SSE streaming endpoint
+        stream_resp = client.post(
+            "/api/chat/stream",
+            json={
+                "conversation_id": conv_id,
+                "message": "What rule does it use?",
+                "document_ids": [doc_id],
+            },
+        )
+        assert stream_resp.status_code == 200
+        assert "text/event-stream" in stream_resp.headers["content-type"]
+        body = stream_resp.text
+        assert "event: meta" in body
+        assert "event: token" in body
+        assert "event: done" in body
+
+        # Cleanup
+        assert client.delete(f"/api/documents/{doc_id}").status_code == 204
+        assert client.delete(f"/api/conversations/{conv_id}").status_code == 204

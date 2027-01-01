@@ -1,5 +1,17 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Bot, ChevronDown, ChevronUp, FileText, Send, Sparkles, User } from "lucide-react";
+import {
+  Bot,
+  ChevronDown,
+  ChevronUp,
+  Download,
+  FileText,
+  GitBranch,
+  Moon,
+  Send,
+  Sparkles,
+  Sun,
+  User,
+} from "lucide-react";
 import StatusBanner from "./StatusBanner.jsx";
 
 const STARTER_PROMPTS = [
@@ -30,6 +42,10 @@ export default function ChatWindow({
   messages,
   loading,
   selectedDocCount,
+  hasActiveConversation,
+  theme,
+  onToggleTheme,
+  onExportConversation,
   onSendMessage,
 }) {
   const [input, setInput] = useState("");
@@ -49,15 +65,33 @@ export default function ChatWindow({
   return (
     <main className="chat-main">
       <header className="chat-header">
-        <div>
+        <div className="header-left">
           <h2>{title || "New Study Session"}</h2>
           <p className="header-sub">
             {selectedDocCount > 0
               ? `Searching ${selectedDocCount} selected PDF${selectedDocCount > 1 ? "s" : ""}`
-              : "Searching all uploaded PDFs via LangGraph + OpenSearch"}
+              : "Searching all uploaded PDFs via LangGraph + hybrid RRF"}
           </p>
         </div>
-        <StatusBanner health={health} />
+        <div className="header-actions">
+          <StatusBanner health={health} />
+          <button
+            className="header-btn"
+            disabled={!hasActiveConversation}
+            onClick={onExportConversation}
+            title="Export conversation as Markdown"
+          >
+            <Download size={14} />
+            <span>Export</span>
+          </button>
+          <button
+            className="header-btn icon-only"
+            onClick={onToggleTheme}
+            title={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
+          >
+            {theme === "dark" ? <Sun size={15} /> : <Moon size={15} />}
+          </button>
+        </div>
       </header>
 
       <div className="messages-area">
@@ -68,8 +102,8 @@ export default function ChatWindow({
             </div>
             <h3>Ask questions about your PDFs</h3>
             <p>
-              Upload study notes or technical documents in the sidebar. Every answer retrieves
-              relevant text chunks and cites the exact PDF page.
+              Upload study notes or technical documents in the sidebar. Every answer runs through
+              a conditional LangGraph pipeline and cites exact PDF pages.
             </p>
             <div className="starter-grid">
               {STARTER_PROMPTS.map((prompt) => (
@@ -91,13 +125,27 @@ export default function ChatWindow({
                   {msg.role === "user" ? <User size={16} /> : <Bot size={16} />}
                 </div>
                 <div className="bubble">
-                  <div className="bubble-text">{msg.content}</div>
+                  <div className="bubble-text">
+                    {msg.content || (msg.streaming ? "" : "...")}
+                    {msg.streaming && <span className="stream-cursor" />}
+                  </div>
+
+                  {msg.role === "assistant" && msg.pipeline_steps?.length > 0 && (
+                    <div className="trace-bar">
+                      <GitBranch size={11} />
+                      <span>{msg.pipeline_steps.join(" → ")}</span>
+                    </div>
+                  )}
+
                   {msg.citations && msg.citations.length > 0 && (
                     <div className="citations-wrap">
                       <span className="citations-label">Sources</span>
                       <div className="citations-list">
                         {msg.citations.map((cit, i) => (
-                          <CitationChip key={`${cit.doc_id}-${cit.chunk_index}-${i}`} citation={cit} />
+                          <CitationChip
+                            key={`${cit.doc_id}-${cit.chunk_index}-${i}`}
+                            citation={cit}
+                          />
                         ))}
                       </div>
                     </div>
@@ -105,7 +153,7 @@ export default function ChatWindow({
                 </div>
               </div>
             ))}
-            {loading && (
+            {loading && !messages.some((m) => m.streaming) && (
               <div className="message-row assistant">
                 <div className="avatar">
                   <Bot size={16} />

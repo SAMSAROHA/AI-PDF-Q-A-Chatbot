@@ -7,23 +7,25 @@ export default function StatusBanner({ health }) {
 
   return (
     <div className="status-group">
-      <span className="phase-badge">Phase 1 · Demo RAG</span>
+      <span className="phase-badge">
+        {isLive ? "Live Gemini API" : "Local RAG Engine"}
+      </span>
       <span
         className={`status-pill ${
           isLive ? "status-live" : isConnected ? "status-connected" : "status-standalone"
         }`}
         title={
           isConnected
-            ? `Vector store: ${health.services?.vector_store} | DB: ${health.services?.database}`
-            : "Backend not detected; showing sample study notes and simulated RAG responses."
+            ? `Vector store: ${health.services?.vector_store} | DB: ${health.services?.database} | Graph: ${health.services?.orchestrator}`
+            : "Backend not detected; running offline browser preview with sample PDFs."
         }
       >
         {isConnected ? <Activity size={13} /> : <WifiOff size={13} />}
         {isLive
-          ? "Live Gemini + OpenSearch"
+          ? "Gemini + OpenSearch"
           : isConnected
-          ? "Connected to FastAPI"
-          : "Standalone Visual Demo"}
+          ? "FastAPI Connected"
+          : "Offline Browser Mode"}
       </span>
     </div>
   );

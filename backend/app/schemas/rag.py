@@ -1,4 +1,5 @@
 from datetime import datetime
+
 from pydantic import BaseModel, Field
 
 
@@ -15,6 +16,15 @@ class DocumentOut(BaseModel):
     chunk_count: int
     file_size_bytes: int
     created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class DocumentChunkOut(BaseModel):
+    id: str
+    page: int
+    chunk_index: int
+    text: str
 
     model_config = {"from_attributes": True}
 
@@ -39,6 +49,7 @@ class MessageOut(BaseModel):
     role: str
     content: str
     citations: list[Citation] = []
+    pipeline_steps: list[str] = []
     created_at: datetime
 
 
@@ -51,6 +62,10 @@ class ChatResponse(BaseModel):
 
 class ConversationCreate(BaseModel):
     title: str = Field(default="New chat", max_length=200)
+
+
+class ConversationUpdate(BaseModel):
+    title: str = Field(..., min_length=1, max_length=200)
 
 
 class ConversationOut(BaseModel):

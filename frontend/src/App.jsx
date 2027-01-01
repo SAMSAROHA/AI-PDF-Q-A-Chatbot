@@ -1,19 +1,24 @@
 import React, { useCallback, useEffect, useState } from "react";
 import Sidebar from "./components/Sidebar.jsx";
 import ChatWindow from "./components/ChatWindow.jsx";
+import ChunkInspectorModal from "./components/ChunkInspectorModal.jsx";
 import {
   checkHealth,
   deleteConversation,
   deleteDocument,
+  exportConversationMarkdown,
   getConversationDetail,
   getConversations,
+  getDocumentChunks,
   getDocuments,
-  sendChatMessage,
+  renameConversation,
+  streamChatMessage,
   uploadDocument,
 } from "./api/client.js";
 
 export default function App() {
-  const [health, setHealth] = useState({ connected: false, mode: "standalone-demo" });
+  const [theme, setTheme] = useState(() => localStorage.getItem("studyrag-theme") || "light");
+  const [health, setHealth] = useState({ connected: false, mode: "offline-browser" });
   const [documents, setDocuments] = useState([]);
   const [selectedDocIds, setSelectedDocIds] = useState([]);
   const [conversations, setConversations] = useState([]);
@@ -23,6 +28,15 @@ export default function App() {
   const [uploading, setUploading] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+
+  const [inspectedDoc, setInspectedDoc] = useState(null);
+  const [inspectedChunks, setInspectedChunks] = useState([]);
+  const [chunksLoading, setChunksLoading] = useState(false);
+
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", theme);
+    localStorage.setItem("studyrag-theme", theme);
+  }, [theme]);
 
   const bootstrap = useCallback(async () => {
     const status = await checkHealth();
@@ -64,12 +78,27 @@ export default function App() {
     }
   };
 
+  const handleInspectDoc = async (doc) => {
+    setInspectedDoc(doc);
+    setInspectedChunks([]);
+    setChunksLoading(true);
+    try {
+      const chunks = await getDocumentChunks(doc.id, health.connected);
+      setInspectedChunks(chunks);
+    } catch (err) {
+      setError(err.message || "Failed to load document chunks.");
+    } finally {
+      setChunksLoading(false);
+    }
+  };
+
   const handleDeleteDoc = async (docId) => {
     setError("");
     try {
       await deleteDocument(docId, health.connected);
       setDocuments((prev) => prev.filter((d) => d.id !== docId));
       setSelectedDocIds((prev) => prev.filter((id) => id !== docId));
+      if (inspectedDoc?.id === docId) setInspectedDoc(null);
     } catch (err) {
       setError(err.message || "Failed to delete document.");
     }
@@ -90,6 +119,39 @@ export default function App() {
       setMessages(detail.messages || []);
     } catch (err) {
       setError(err.message || "Failed to load conversation.");
+    }
+  };
+
+  const handleRenameConversation = async (convId, newTitle) => {
+    setError("");
+    try {
+      const updated = await renameConversation(convId, newTitle, health.connected);
+      setConversations((prev) => prev.map((c) => (c.id === convId ? updated : c)));
+      if (activeConversationId === convId) setActiveTitle(updated.title);
+    } catch (err) {
+      setError(err.message || "Failed to rename conversation.");
+    }
+  };
+
+  const handleExportConversation = async () => {
+    if (!activeConversationId) return;
+    setError("");
+    try {
+      const { filename, content } = await exportConversationMarkdown(
+        activeConversationId,
+        health.connected
+      );
+      const blob = new Blob([content], { type: "text/markdown;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(err.message || "Failed to export conversation.");
     }
   };
 
@@ -116,31 +178,56 @@ export default function App() {
   const handleSendMessage = async (text) => {
     setError("");
     setLoading(true);
-    const optimisticId = `temp-${Date.now()}`;
+    const tempUserId = `temp-u-${Date.now()}`;
+    const tempBotId = `temp-b-${Date.now()}`;
+
     setMessages((prev) => [
       ...prev,
-      { id: optimisticId, role: "user", content: text, citations: [] },
+      { id: tempUserId, role: "user", content: text, citations: [], pipeline_steps: [] },
     ]);
 
     try {
-      const resp = await sendChatMessage(
+      await streamChatMessage(
         {
           conversationId: activeConversationId,
           message: text,
           documentIds: selectedDocIds,
         },
-        health.connected
+        health.connected,
+        {
+          onMeta: (meta) => {
+            setActiveConversationId(meta.conversation_id);
+            setActiveTitle(meta.title);
+            setMessages((prev) => [
+              ...prev.filter((m) => m.id !== tempUserId),
+              meta.user_message,
+              {
+                id: tempBotId,
+                role: "assistant",
+                content: "",
+                citations: meta.citations || [],
+                pipeline_steps: meta.pipeline_steps || [],
+                streaming: true,
+              },
+            ]);
+          },
+          onToken: (token) => {
+            setMessages((prev) =>
+              prev.map((m) => (m.id === tempBotId ? { ...m, content: m.content + token } : m))
+            );
+          },
+          onDone: (done) => {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === tempBotId ? { ...done.assistant_message, streaming: false } : m
+              )
+            );
+          },
+        }
       );
-      setActiveConversationId(resp.conversation_id);
-      setActiveTitle(resp.title);
-      setMessages((prev) => [
-        ...prev.filter((m) => m.id !== optimisticId),
-        resp.user_message,
-        resp.assistant_message,
-      ]);
       await refreshConversations(health.connected);
     } catch (err) {
-      setMessages((prev) => prev.filter((m) => m.id !== optimisticId));
+      setMessages((prev) => prev.filter((m) => m.id !== tempUserId && m.id !== tempBotId));
       setError(err.message || "Failed to send message.");
     } finally {
       setLoading(false);
@@ -154,12 +241,14 @@ export default function App() {
         selectedDocIds={selectedDocIds}
         onToggleDocFilter={handleToggleDocFilter}
         onUploadPdf={handleUploadPdf}
+        onInspectDoc={handleInspectDoc}
         onDeleteDoc={handleDeleteDoc}
         uploading={uploading}
         conversations={conversations}
         activeConversationId={activeConversationId}
         onSelectConversation={handleSelectConversation}
         onNewChat={handleNewChat}
+        onRenameConversation={handleRenameConversation}
         onDeleteConversation={handleDeleteConversation}
       />
 
@@ -176,9 +265,20 @@ export default function App() {
           messages={messages}
           loading={loading}
           selectedDocCount={selectedDocIds.length}
+          hasActiveConversation={Boolean(activeConversationId)}
+          theme={theme}
+          onToggleTheme={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
+          onExportConversation={handleExportConversation}
           onSendMessage={handleSendMessage}
         />
       </div>
+
+      <ChunkInspectorModal
+        doc={inspectedDoc}
+        chunks={inspectedChunks}
+        loading={chunksLoading}
+        onClose={() => setInspectedDoc(null)}
+      />
     </div>
   );
 }
